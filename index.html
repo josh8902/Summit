@@ -46,6 +46,8 @@ select option{background:#fff;color:#0b1a3a}
 @keyframes pop{50%{transform:scale(1.35)}}
 .task .t{flex:1;min-width:0;overflow-wrap:anywhere}
 .task.done .t b{text-decoration:line-through;color:var(--mute)}
+.task .open{text-align:left;border:0;background:transparent;border-radius:8px;padding:0;font-weight:400}
+.sub{margin-left:14px;padding-left:12px;border-left:2px solid var(--line)}.sub .task b{font-size:14px}
 .x{border:0;background:transparent;color:var(--mute);padding:4px 8px}
 .ring{width:120px;height:120px;flex:none;transform:rotate(-90deg)}
 .ring circle{fill:none;stroke-width:11}
@@ -124,7 +126,7 @@ const blank=()=>({tasks:[],theme:"auto",weekStart:6,morning:"07:00",notify:true,
 function clean(d){ // normalise stored or restored data
   const s=Object.assign(blank(),d||{});
   s.tasks=(Array.isArray(s.tasks)?s.tasks:[]).filter(t=>t&&typeof t.t==="string"&&/^[dwmq]$/.test(t.level)&&typeof t.key==="string")
-   .map(t=>({id:String(t.id||Math.random().toString(36).slice(2)).replace(/\W/g,""),t:t.t.slice(0,200),level:t.level,key:t.key,time:/^\d\d:\d\d$/.test(t.time)?t.time:"",rep:!!t.rep,done:!!t.done,dd:t.dd&&typeof t.dd==="object"?t.dd:{}}));
+   .map(t=>({id:String(t.id||Math.random().toString(36).slice(2)).replace(/\W/g,""),t:t.t.slice(0,200),level:t.level,key:t.key,time:/^\d\d:\d\d$/.test(t.time)?t.time:"",rep:!!t.rep,done:!!t.done,p:String(t.p||"").replace(/\W/g,""),dd:t.dd&&typeof t.dd==="object"?t.dd:{}}));
   s.weekStart=[0,1,6].includes(+s.weekStart)?+s.weekStart:6;
   if(!/^\d\d:\d\d$/.test(s.morning))s.morning="07:00";
   if(!s.seen||typeof s.seen!=="object")s.seen={};
@@ -170,6 +172,11 @@ const pct=([a,b])=>b?Math.round(a/b*100):0;
 
 const now0=new Date();
 let page="home",level="d",cur=new Date(now0.getFullYear(),now0.getMonth(),now0.getDate()),sel=today(),calM=new Date(now0.getFullYear(),now0.getMonth(),1),year=now0.getMonth()===11?now0.getFullYear()+1:now0.getFullYear();
+let focus="";
+const CHILD={q:"m",m:"w",w:"d"},NAME={q:"quarter",m:"month",w:"week",d:"day"};
+const byId=id=>S.tasks.find(t=>t.id===id);
+const kids=id=>S.tasks.filter(t=>t.p===id);
+const kidCount=id=>{const k=kids(id);return[k.filter(t=>isDone(t,t.rep?today():t.key)).length,k.length]};
 let qi=Math.floor(Math.random()*Q.length);
 const last={};
 
@@ -184,9 +191,39 @@ function animate(){ // charts glide from their last value to the new one
   els.forEach(e=>{set(e,e.dataset.v);last[e.dataset.k]=e.dataset.v});
 }
 
+function when(t){return t.level==="d"?fmt(pd(t.key)):t.level==="w"?"Week: "+label("w",pd(t.key)):t.level==="m"?label("m",pd(t.key+"-01")):"Quarter "+t.key.slice(6)+", "+t.key.slice(0,4)}
+function row(t,k,o){
+  const d=isDone(t,k),ch=CHILD[t.level],c=ch?kidCount(t.id):[0,0],par=t.p&&byId(t.p);
+  const meta=[o.when?when(t):"",t.time?"⏰ "+t.time:"",t.rep?"↻ every day":"",o.par&&par?"↳ "+esc(par.t):""].filter(Boolean).join(" · ");
+  const body=`<b>${esc(t.t)}</b>${meta?`<div class="mute">${meta}</div>`:""}${ch?`<div class="mute">${c[1]?c[0]+" of "+c[1]+" "+NAME[ch]+" goals done":"Tap to plan the "+NAME[ch]+"s"} ›</div>${c[1]?meter("g"+t.id,c):""}`:""}`;
+  return`<div class="task ${d?"done":""}"><button class="tick ${d?"on":""}" data-a="tick" data-id="${t.id}" data-key="${k}" aria-label="${d?"Mark not done":"Mark done"}">${d?"✓":""}</button>${ch?`<button class="t open" data-a="open" data-id="${t.id}">${body}</button>`:`<div class="t">${body}</div>`}<button class="x" data-a="del" data-id="${t.id}" aria-label="Delete">✕</button></div>`;
+}
+const order=(a,b)=>(a.key+(a.time||"99")).localeCompare(b.key+(b.time||"99"));
 function taskList(list,k){
   if(!list.length)return`<p class="mute">Nothing here yet. Add your first target above.</p>`;
-  return[...list].sort((a,b)=>(a.time||"99").localeCompare(b.time||"99")).map(t=>{const d=isDone(t,k);return`<div class="task ${d?"done":""}"><button class="tick ${d?"on":""}" data-a="tick" data-id="${t.id}" data-key="${k}" aria-label="${d?"Mark not done":"Mark done"}">${d?"✓":""}</button><div class="t"><b>${esc(t.t)}</b>${t.time||t.rep?`<div class="mute">${t.time?"⏰ "+t.time+" ":""}${t.rep?"↻ every day":""}</div>`:""}</div><button class="x" data-a="del" data-id="${t.id}" aria-label="Delete">✕</button></div>`}).join("");
+  return[...list].sort((a,b)=>(a.time||"99").localeCompare(b.time||"99")).map(t=>{
+    const sub=CHILD[t.level]?kids(t.id).sort(order):[];
+    return row(t,k,{par:1})+(sub.length?`<div class="sub">${sub.map(x=>row(x,x.rep?today():x.key,{when:1})).join("")}</div>`:"");
+  }).join("");
+}
+// the months of a quarter, weeks of a month, or days of a week
+function slots(g){
+  const out=[];
+  if(g.level==="q"){const y=+g.key.slice(0,4),m=(+g.key.slice(6)-1)*3;for(let i=0;i<3;i++)out.push([y+"-"+pad(m+i+1),M[m+i]+" "+y])}
+  else if(g.level==="m"){const a=pd(g.key+"-01"),end=new Date(a.getFullYear(),a.getMonth()+1,0);for(let d=wkStart(a);d<=end;d=add(d,7))out.push([ds(d),label("w",d)])}
+  else for(let i=0;i<7;i++){const d=add(wkStart(pd(g.key)),i);out.push([ds(d),fmt(d)])}
+  return out;
+}
+function goalPage(g){
+  const ch=CHILD[g.level],list=kids(g.id).sort(order),c=kidCount(g.id),sl=slots(g),now=keyOf(ch,new Date());
+  const chain=[];for(let x=g.p&&byId(g.p),i=0;x&&i<4;x=x.p&&byId(x.p),i++)chain.unshift(x);
+  const loose=S.tasks.filter(t=>t.level===ch&&!byId(t.p)&&sl.some(v=>v[0]===t.key));
+  return`<div class="row" style="flex-wrap:wrap"><button data-a="open" data-id="">‹ Plan</button>${chain.map(x=>`<button data-a="open" data-id="${x.id}">‹ ${esc(x.t)}</button>`).join("")}</div>
+  <section class="card"><div class="mute">${when(g)} goal</div><h1 style="font-size:24px;overflow-wrap:anywhere">${esc(g.t)}</h1><div class="mute" style="margin-top:8px">${c[0]} of ${c[1]} done · ${pct(c)}%</div>${meter("f"+g.id,c)}</section>
+  <section class="card"><h2>${{m:"Monthly",w:"Weekly",d:"Daily"}[ch]} steps for this goal</h2>
+  <form data-l="${ch}" data-p="${g.id}" style="display:grid;gap:8px;margin:12px 0 4px"><select id="nkey" aria-label="Which ${NAME[ch]}">${sl.map(([v,n])=>`<option value="${v}" ${v===now?"selected":""}>${n}</option>`).join("")}</select><input id="nt" maxlength="200" placeholder="What will you do this ${NAME[ch]}?" aria-label="New step" required><div class="row">${ch==="d"?`<input id="ntime" type="time" aria-label="Reminder time">`:""}<button class="solid" style="margin-left:auto;flex:none">Add step</button></div></form>
+  ${list.map(t=>row(t,t.rep?today():t.key,{when:1})).join("")||`<p class="mute">No steps yet. Break this goal down above.</p>`}
+  ${loose.length?`<h2 style="margin-top:16px">Not linked yet</h2>${loose.map(t=>`<div class="task"><div class="t"><b>${esc(t.t)}</b><div class="mute">${when(t)}</div></div><button data-a="link" data-id="${t.id}">Link here</button></div>`).join("")}`:""}</section>`;
 }
 const addForm=(l,key)=>`<form data-l="${l}" data-key="${key}" style="display:grid;gap:8px;margin:12px 0 4px"><input id="nt" maxlength="200" placeholder="${{d:"Add a task for this day",w:"Add a weekly goal",m:"Add a monthly goal",q:"Add a quarterly goal"}[l]}" aria-label="New task" required><div class="row">${l==="d"?`<input id="ntime" type="time" aria-label="Reminder time"><label class="row mute" style="flex:none"><input type="checkbox" id="nrep" style="width:auto"> Daily</label>`:""}<button class="solid" style="flex:none;margin-left:auto">Add</button></div></form>`;
 const pager=(title,a)=>`<div class="row between"><button data-a="${a}" data-n="-1" aria-label="Previous">‹</button><h2 style="text-align:center">${title}</h2><button data-a="${a}" data-n="1" aria-label="Next">›</button></div>`;
@@ -209,6 +246,7 @@ home(){
   ${S.tasks.length?"":`<section class="card"><h2>New here?</h2><p class="mute">Load an example plan to see the charts move. You can delete it in Settings.</p><button class="solid" data-a="sample">Load example plan</button></section>`}`;
 },
 plan(){
+  const g=focus&&byId(focus);if(g)return goalPage(g);focus="";
   const list=inPeriod(level,cur),k=keyOf(level,cur),c=[list.filter(t=>isDone(t,k)).length,list.length];
   return`<h1>Plan</h1><div class="seg">${[["q","Quarter"],["m","Month"],["w","Week"],["d","Day"]].map(([v,n])=>`<button class="${level===v?"on":""}" data-a="level" data-v="${v}">${n}</button>`).join("")}</div>
   <section class="card">${pager(label(level,cur),"move")}<div class="mute" style="margin-top:10px">${c[0]} of ${c[1]} done · ${pct(c)}%</div>${meter("p"+level,c)}${addForm(level,k)}${taskList(list,k)}</section>`;
@@ -299,15 +337,17 @@ function ics(){
 function sample(){
   const n=new Date(),y=year,mk=(level,key,t,done,x)=>Object.assign({id:"ex"+Math.random().toString(36).slice(2),t:"Example: "+t,level,key,time:"",rep:false,done,dd:{}},x);
   S.tasks.push(mk("d",today(),"Read 10 pages",true),mk("d",today(),"Train for 30 minutes",false,{time:"18:00"}),mk("d",today(),"Write tomorrow's plan",false),
-    mk("w",keyOf("w",n),"Finish one course lesson",false),mk("m",y+"-01","Build a morning routine",true),mk("q",y+"-Q1","Complete two courses",true),mk("q",y+"-Q1","Save a starter fund",false),mk("q",y+"-Q2","Launch a side project",false),mk("m",y+"-04","Talk to 20 new people",true),mk("q",y+"-Q3","Run 5 km without stopping",false));
+    mk("w",keyOf("w",n),"Finish one course lesson",false),mk("m",y+"-01","Build a morning routine",true),mk("q",y+"-Q1","Complete two courses",false,{id:"exq1"}),mk("m",y+"-01","Finish course one",false,{id:"exm1",p:"exq1"}),mk("m",y+"-02","Finish course two",false,{p:"exq1"}),mk("w",ds(wkStart(new Date(y,0,4))),"Watch lessons 1 to 3",false,{p:"exm1"}),mk("q",y+"-Q1","Save a starter fund",false),mk("q",y+"-Q2","Launch a side project",false),mk("m",y+"-04","Talk to 20 new people",true),mk("q",y+"-Q3","Run 5 km without stopping",false));
 }
 
 let armed="";
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-a]");if(!b)return;
   const{a,v,id,key}=b.dataset,n=+b.dataset.n;let enter=false;
-  if(a==="go"){page=v;enter=true;if(v==="plan"&&b.closest("#app")){level="d";cur=pd(today())}}
-  else if(a==="level"){level=v;enter=true}
+  if(a==="go"){page=v;enter=true;focus="";if(v==="plan"&&b.closest("#app")){level="d";cur=pd(today())}}
+  else if(a==="open"){focus=id;page="plan";enter=true}
+  else if(a==="link"){const t=byId(id);if(t)t.p=focus}
+  else if(a==="level"){focus="";level=v;enter=true}
   else if(a==="move")cur=shift(level,cur,n);
   else if(a==="cmove")calM=new Date(calM.getFullYear(),calM.getMonth()+n,1);
   else if(a==="year")year+=n;
@@ -317,7 +357,7 @@ document.addEventListener("click",e=>{
   else if(a==="tick"){const t=S.tasks.find(t=>t.id===id);if(!t)return;
     if(t.rep){if(t.dd[key])delete t.dd[key];else t.dd[key]=1}else t.done=!t.done;
     if(isDone(t,key)){const r=b.getBoundingClientRect();burst(r.x+14,r.y+14);toast("Victory. "+Q[Math.floor(Math.random()*Q.length)][0])}}
-  else if(a==="del"){if(armed!==id){armed=id;b.textContent="Delete?";setTimeout(()=>{armed="";if(b.isConnected)b.textContent="✕"},3000);return}S.tasks=S.tasks.filter(t=>t.id!==id)}
+  else if(a==="del"){if(armed!==id){armed=id;b.textContent="Delete?";setTimeout(()=>{armed="";if(b.isConnected)b.textContent="✕"},3000);return}S.tasks=S.tasks.filter(t=>t.id!==id);S.tasks.forEach(t=>{if(t.p===id)t.p=""})}
   else if(a==="sample")sample();
   else if(a==="perm"){Notification.requestPermission().then(p=>{toast(p==="granted"?"Pop-ups allowed":"Pop-ups blocked. In-app reminders still work.");render()}).catch(()=>toast("Pop-ups aren't available here"));return}
   else if(a==="test")return notify("Reminder","This is how your tasks will call you.");
@@ -331,7 +371,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("submit",e=>{
   e.preventDefault();const f=e.target,t=f.querySelector("#nt").value.trim();if(!t)return;
   const time=f.querySelector("#ntime"),rep=f.querySelector("#nrep");
-  S.tasks.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t,level:f.dataset.l,key:f.dataset.key,time:time?time.value:"",rep:!!(rep&&rep.checked),done:false,dd:{}});
+  S.tasks.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t,level:f.dataset.l,key:f.dataset.key||f.querySelector("#nkey").value,p:f.dataset.p||"",time:time?time.value:"",rep:!!(rep&&rep.checked),done:false,dd:{}});
   save();render();toast("Added. Now go get it.");
 });
 document.addEventListener("change",e=>{
