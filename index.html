@@ -155,13 +155,16 @@ function label(l,d){
 function shift(l,d,n){if(l==="d")return add(d,n);if(l==="w")return add(d,7*n);const x=new Date(d.getFullYear(),d.getMonth(),1);x.setMonth(x.getMonth()+(l==="m"?n:3*n));return x}
 
 // a repeating task counts once per day it applies to
-const onDay=(t,k)=>t.level==="d"&&(t.rep?k>=t.key:t.key===k);
+// daily repeats stop on the last day of the quarter they start in
+const qEnd=k=>{const d=pd(k);return ds(new Date(d.getFullYear(),Math.floor(d.getMonth()/3)*3+3,0))};
+const repKey=t=>{const n=today(),e=qEnd(t.key);return n<t.key?t.key:n>e?e:n};
+const onDay=(t,k)=>t.level==="d"&&(t.rep?k>=t.key&&k<=qEnd(t.key):t.key===k);
 const inPeriod=(l,d)=>{const k=keyOf(l,d);return S.tasks.filter(t=>l==="d"?onDay(t,k):t.level===l&&(l==="w"?keyOf("w",pd(t.key))===k:t.key===k))};
 const isDone=(t,k)=>t.rep?!!t.dd[k]:t.done;
 function items(from,to){ // [done,total] for everything dated between two days
   let done=0,total=0;const a=ds(from),b=ds(to),now=today();
   for(const t of S.tasks){
-    if(t.rep){const end=b<now?b:now;for(let d=pd(t.key>a?t.key:a),i=0;ds(d)<=end&&i<400;d=add(d,1),i++){total++;if(t.dd[ds(d)])done++}
+    if(t.rep){let end=b<now?b:now;if(qEnd(t.key)<end)end=qEnd(t.key);for(let d=pd(t.key>a?t.key:a),i=0;ds(d)<=end&&i<400;d=add(d,1),i++){total++;if(t.dd[ds(d)])done++}
       for(const k in t.dd)if(k>end&&k>=a&&k<=b){total++;done++}continue}
     let k=t.key;if(t.level==="m")k+="-01";if(t.level==="q")k=k.slice(0,4)+"-"+pad((+k.slice(6)-1)*3+1)+"-01";
     if(k>=a&&k<=b){total++;if(t.done)done++}
@@ -176,7 +179,7 @@ let focus="";
 const CHILD={q:"m",m:"w",w:"d"},NAME={q:"quarter",m:"month",w:"week",d:"day"};
 const byId=id=>S.tasks.find(t=>t.id===id);
 const kids=id=>S.tasks.filter(t=>t.p===id);
-const kidCount=id=>{const k=kids(id);return[k.filter(t=>isDone(t,t.rep?today():t.key)).length,k.length]};
+const kidCount=id=>{const k=kids(id);return[k.filter(t=>isDone(t,t.rep?repKey(t):t.key)).length,k.length]};
 let qi=Math.floor(Math.random()*Q.length);
 const last={};
 
@@ -194,7 +197,7 @@ function animate(){ // charts glide from their last value to the new one
 function when(t){return t.level==="d"?fmt(pd(t.key)):t.level==="w"?"Week: "+label("w",pd(t.key)):t.level==="m"?label("m",pd(t.key+"-01")):"Quarter "+t.key.slice(6)+", "+t.key.slice(0,4)}
 function row(t,k,o){
   const d=isDone(t,k),ch=CHILD[t.level],c=ch?kidCount(t.id):[0,0],par=t.p&&byId(t.p);
-  const meta=[o.when?when(t):"",t.time?"⏰ "+t.time:"",t.rep?"↻ every day":"",o.par&&par?"↳ "+esc(par.t):""].filter(Boolean).join(" · ");
+  const meta=[o.when?when(t):"",t.time?"⏰ "+t.time:"",t.rep?"↻ daily until "+fmt(pd(qEnd(t.key))):"",o.par&&par?"↳ "+esc(par.t):""].filter(Boolean).join(" · ");
   const body=`<b>${esc(t.t)}</b>${meta?`<div class="mute">${meta}</div>`:""}${ch?`<div class="mute">${c[1]?c[0]+" of "+c[1]+" "+NAME[ch]+" goals done":"Tap to plan the "+NAME[ch]+"s"} ›</div>${c[1]?meter("g"+t.id,c):""}`:""}`;
   return`<div class="task ${d?"done":""}"><button class="tick ${d?"on":""}" data-a="tick" data-id="${t.id}" data-key="${k}" aria-label="${d?"Mark not done":"Mark done"}">${d?"✓":""}</button>${ch?`<button class="t open" data-a="open" data-id="${t.id}">${body}</button>`:`<div class="t">${body}</div>`}<button class="x" data-a="del" data-id="${t.id}" aria-label="Delete">✕</button></div>`;
 }
@@ -203,7 +206,7 @@ function taskList(list,k){
   if(!list.length)return`<p class="mute">Nothing here yet. Add your first target above.</p>`;
   return[...list].sort((a,b)=>(a.time||"99").localeCompare(b.time||"99")).map(t=>{
     const sub=CHILD[t.level]?kids(t.id).sort(order):[];
-    return row(t,k,{par:1})+(sub.length?`<div class="sub">${sub.map(x=>row(x,x.rep?today():x.key,{when:1})).join("")}</div>`:"");
+    return row(t,k,{par:1})+(sub.length?`<div class="sub">${sub.map(x=>row(x,x.rep?repKey(x):x.key,{when:1})).join("")}</div>`:"");
   }).join("");
 }
 // the months of a quarter, weeks of a month, or days of a week
@@ -221,11 +224,11 @@ function goalPage(g){
   return`<div class="row" style="flex-wrap:wrap"><button data-a="open" data-id="">‹ Plan</button>${chain.map(x=>`<button data-a="open" data-id="${x.id}">‹ ${esc(x.t)}</button>`).join("")}</div>
   <section class="card"><div class="mute">${when(g)} goal</div><h1 style="font-size:24px;overflow-wrap:anywhere">${esc(g.t)}</h1><div class="mute" style="margin-top:8px">${c[0]} of ${c[1]} done · ${pct(c)}%</div>${meter("f"+g.id,c)}</section>
   <section class="card"><h2>${{m:"Monthly",w:"Weekly",d:"Daily"}[ch]} steps for this goal</h2>
-  <form data-l="${ch}" data-p="${g.id}" style="display:grid;gap:8px;margin:12px 0 4px"><select id="nkey" aria-label="Which ${NAME[ch]}">${sl.map(([v,n])=>`<option value="${v}" ${v===now?"selected":""}>${n}</option>`).join("")}</select><input id="nt" maxlength="200" placeholder="What will you do this ${NAME[ch]}?" aria-label="New step" required><div class="row">${ch==="d"?`<input id="ntime" type="time" aria-label="Reminder time">`:""}<button class="solid" style="margin-left:auto;flex:none">Add step</button></div></form>
-  ${list.map(t=>row(t,t.rep?today():t.key,{when:1})).join("")||`<p class="mute">No steps yet. Break this goal down above.</p>`}
+  <form data-l="${ch}" data-p="${g.id}" style="display:grid;gap:8px;margin:12px 0 4px"><select id="nkey" aria-label="Which ${NAME[ch]}">${sl.map(([v,n])=>`<option value="${v}" ${v===now?"selected":""}>${n}</option>`).join("")}</select><input id="nt" maxlength="200" placeholder="What will you do this ${NAME[ch]}?" aria-label="New step" required><div class="row" style="flex-wrap:wrap">${ch==="d"?`<input id="ntime" type="time" aria-label="Reminder time"><label class="row mute" style="flex:none"><input type="checkbox" id="nrep" style="width:auto"> Daily this quarter</label>`:""}<button class="solid" style="margin-left:auto;flex:none">Add step</button></div></form>
+  ${list.map(t=>row(t,t.rep?repKey(t):t.key,{when:1})).join("")||`<p class="mute">No steps yet. Break this goal down above.</p>`}
   ${loose.length?`<h2 style="margin-top:16px">Not linked yet</h2>${loose.map(t=>`<div class="task"><div class="t"><b>${esc(t.t)}</b><div class="mute">${when(t)}</div></div><button data-a="link" data-id="${t.id}">Link here</button></div>`).join("")}`:""}</section>`;
 }
-const addForm=(l,key)=>`<form data-l="${l}" data-key="${key}" style="display:grid;gap:8px;margin:12px 0 4px"><input id="nt" maxlength="200" placeholder="${{d:"Add a task for this day",w:"Add a weekly goal",m:"Add a monthly goal",q:"Add a quarterly goal"}[l]}" aria-label="New task" required><div class="row">${l==="d"?`<input id="ntime" type="time" aria-label="Reminder time"><label class="row mute" style="flex:none"><input type="checkbox" id="nrep" style="width:auto"> Daily</label>`:""}<button class="solid" style="flex:none;margin-left:auto">Add</button></div></form>`;
+const addForm=(l,key)=>`<form data-l="${l}" data-key="${key}" style="display:grid;gap:8px;margin:12px 0 4px"><input id="nt" maxlength="200" placeholder="${{d:"Add a task for this day",w:"Add a weekly goal",m:"Add a monthly goal",q:"Add a quarterly goal"}[l]}" aria-label="New task" required><div class="row" style="flex-wrap:wrap">${l==="d"?`<input id="ntime" type="time" aria-label="Reminder time"><label class="row mute" style="flex:none"><input type="checkbox" id="nrep" style="width:auto"> Daily this quarter</label>`:""}<button class="solid" style="flex:none;margin-left:auto">Add</button></div></form>`;
 const pager=(title,a)=>`<div class="row between"><button data-a="${a}" data-n="-1" aria-label="Previous">‹</button><h2 style="text-align:center">${title}</h2><button data-a="${a}" data-n="1" aria-label="Next">›</button></div>`;
 
 function yearData(){
@@ -261,7 +264,7 @@ cal(){
 stats(){
   const y=yearData(),n=new Date(),wk=[...Array(7)].map((_,i)=>{const d=add(wkStart(n),i);return[D[d.getDay()].slice(0,2),items(d,d)].map((v,j)=>j?dayOnly(d):v)});
   let streak=0;for(let d=new Date(),i=0;i<400;i++,d=add(d,-1)){const k=ds(d);if(S.tasks.some(t=>onDay(t,k)&&isDone(t,k)))streak++;else if(i)break}
-  const levels=[["q","Quarterly goals"],["m","Monthly goals"],["w","Weekly goals"],["d","Daily tasks"]].map(([l,name])=>{let a=0,b=0;S.tasks.filter(t=>t.level===l).forEach(t=>{if(t.rep){const v=Object.keys(t.dd).filter(k=>k.startsWith(year));a+=v.length;b+=v.length}else if(t.key.startsWith(year)){b++;if(t.done)a++}});if(l==="d"){S.tasks.filter(t=>t.rep).forEach(t=>{const s=new Date(year,0,1),e=new Date(year,11,31),end=e<n?e:n;for(let d=pd(t.key)>s?pd(t.key):s;d<=end;d=add(d,1))if(!t.dd[ds(d)])b++})}return[l,name,[a,b]]});
+  const levels=[["q","Quarterly goals"],["m","Monthly goals"],["w","Weekly goals"],["d","Daily tasks"]].map(([l,name])=>{let a=0,b=0;S.tasks.filter(t=>t.level===l).forEach(t=>{if(t.rep){const v=Object.keys(t.dd).filter(k=>k.startsWith(year));a+=v.length;b+=v.length}else if(t.key.startsWith(year)){b++;if(t.done)a++}});if(l==="d"){S.tasks.filter(t=>t.rep).forEach(t=>{const s=new Date(year,0,1),e=new Date(year,11,31),q=pd(qEnd(t.key)),cap=e<n?e:n,end=q<cap?q:cap;for(let d=pd(t.key)>s?pd(t.key):s;d<=end;d=add(d,1))if(!t.dd[ds(d)])b++})}return[l,name,[a,b]]});
   return`<h1>Progress</h1><section class="card">${pager(String(year),"year")}<div class="row" style="gap:18px;margin-top:12px">${ring("year",pct(y.all))}<div><div style="font-size:34px;font-weight:800">${pct(y.all)}%</div><div class="mute">${y.all[0]} of ${y.all[1]} completed in ${year}</div><h2 style="margin-top:6px">🔥 ${streak}-day streak</h2></div></div></section>
   <section class="card"><h2>This week, day by day</h2>${bars("wk",wk)}</section>
   <section class="card"><h2>Month by month</h2><div style="margin:0 -6px">${bars("mo",y.m).replace('class="bars"','class="bars" style="gap:3px"')}</div></section>
@@ -327,7 +330,7 @@ function ics(){
     const day=t.key.replace(/-/g,""),txt=t.t.replace(/([\\;,])/g,"\\$1").replace(/[\r\n]+/g," ");
     out.push("BEGIN:VEVENT","UID:"+t.id+"@summit","DTSTAMP:"+stamp,"SUMMARY:"+txt);
     if(t.time)out.push("DTSTART:"+day+"T"+t.time.replace(":","")+"00","DURATION:PT30M");else out.push("DTSTART;VALUE=DATE:"+day);
-    if(t.rep)out.push("RRULE:FREQ=DAILY");
+    if(t.rep)out.push("RRULE:FREQ=DAILY;UNTIL="+qEnd(t.key).replace(/-/g,"")+(t.time?"T235959":""));
     if(t.time)out.push("BEGIN:VALARM","ACTION:DISPLAY","DESCRIPTION:"+txt,"TRIGGER:PT0S","END:VALARM");
     out.push("END:VEVENT");
   }
